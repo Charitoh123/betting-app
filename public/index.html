@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Pro Betting App</title>
+  <style>
+    body { background:#0f172a; color:white; font-family:Arial; text-align:center; }
+    .card { background:#1e293b; padding:20px; margin:10px auto; width:320px; border-radius:10px; }
+    button { padding:10px; margin:5px; border:none; border-radius:5px; }
+    input { padding:10px; margin:5px; width:90%; }
+  </style>
+</head>
+
+<body>
+
+<h1>🔥 Betting App</h1>
+
+<div class="card">
+<input id="username" placeholder="Username">
+<input id="password" type="password" placeholder="Password">
+<button onclick="register()">Register</button>
+<button onclick="login()">Login</button>
+</div>
+
+<div class="card">
+<p id="balance">Balance: 0</p>
+<input id="amount" placeholder="Amount">
+<button onclick="deposit()">Deposit (M-Pesa)</button>
+<button onclick="withdraw()">Withdraw</button>
+</div>
+
+<div class="card">
+<h3>Live Odds</h3>
+<p id="odds">Loading...</p>
+<input id="betAmount" placeholder="Bet Amount">
+<button onclick="bet()">Bet</button>
+</div>
+
+<div class="card">
+<h3>Transactions</h3>
+<ul id="tx"></ul>
+</div>
+
+<script>
+let user = JSON.parse(localStorage.getItem("user"));
+
+if(user){
+  loadBalance();
+  loadTx();
+}
+
+function register(){
+  fetch("/register",{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({username:username.value,password:password.value})})
+  .then(r=>r.json()).then(()=>alert("Registered"));
+}
+
+function login(){
+  fetch("/login",{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({username:username.value,password:password.value})})
+  .then(r=>r.json()).then(d=>{
+    if(d.success){
+      user=d.user;
+      localStorage.setItem("user",JSON.stringify(user));
+      loadBalance();
+      loadTx();
+    }
+  });
+}
+
+function loadBalance(){
+  fetch("/balance",{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({username:user.username})})
+  .then(r=>r.json()).then(d=>{
+    balance.innerText="Balance: "+d.balance;
+  });
+}
+
+function deposit(){
+  fetch("/deposit",{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({username:user.username,amount:Number(amount.value)})})
+  .then(()=>alert("M-Pesa request sent"));
+}
+
+function withdraw(){
+  fetch("/withdraw",{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({username:user.username,amount:Number(amount.value)})})
+  .then(()=>alert("Request sent"));
+}
+
+function bet(){
+  fetch("/bet",{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({username:user.username,amount:Number(betAmount.value),odds:Number(odds.innerText)})})
+  .then(r=>r.json()).then(d=>{
+    alert(d.result);
+    loadBalance();
+  });
+}
+
+function loadTx(){
+  fetch("/transactions",{method:"POST",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({username:user.username})})
+  .then(r=>r.json()).then(data=>{
+    tx.innerHTML="";
+    data.forEach(t=>{
+      tx.innerHTML+=`<li>${t.type} - ${t.amount||""}</li>`;
+    });
+  });
+}
+
+/* LIVE ODDS AUTO */
+setInterval(()=>{
+  fetch("/odds").then(r=>r.json()).then(d=>{
+    odds.innerText=d.odds;
+  });
+},2000);
+
+</script>
+
+</body>
+</html>

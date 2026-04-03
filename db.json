@@ -1,0 +1,12 @@
+{
+  "users": [
+    {
+      "username": "admin",
+      "password": "admin123",
+      "balance": 0,
+      "isAdmin": true
+    }
+  ],
+  "withdrawals": [],
+  "transactions": []
+}
