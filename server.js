@@ -1,181 +1,179 @@
 const express = require("express");
-const fs = require("fs");
+const mongoose = require("mongoose");
+const cors = require("cors");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+require("dotenv").config();
 
 const app = express();
-const PORT = 5000;
-
+app.use(cors());
 app.use(express.json());
-app.use(express.static("public"));
 
-const DB_FILE = "db.json";
+/* =======================
+   DATABASE CONNECTION
+======================= */
+mongoose.connect(process.env.MONGO_URI)
+  .then(() => console.log("MongoDB connected"))
+  .catch(err => console.log("MongoDB error:", err));
 
-let db = { users: [], withdrawals: [], transactions: [] };
-
-if (fs.existsSync(DB_FILE)) {
-  db = JSON.parse(fs.readFileSync(DB_FILE));
-}
-
-function saveDB() {
-  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
-}
-
-/* INIT ADMIN */
-if (!db.users.find(u => u.username === "admin")) {
-  db.users.push({
-    username: "admin",
-    password: "admin123",
-    balance: 0,
-    isAdmin: true
-  });
-  saveDB();
-}
-
-/* ROOT */
-app.get("/", (req, res) => {
-  res.sendFile(__dirname + "/public/index.html");
+/* =======================
+   USER MODEL
+======================= */
+const userSchema = new mongoose.Schema({
+  username: { type: String, unique: true },
+  email: String,
+  password: String,
+  balance: { type: Number, default: 0 }
 });
 
-/* AUTH */
-app.post("/register", (req, res) => {
-  const { username, password } = req.body;
+const User = mongoose.model("User", userSchema);
 
-  if (db.users.find(u => u.username === username)) {
-    return res.json({ success: false });
+/* =======================
+   AUTH MIDDLEWARE
+======================= */
+const auth = (req, res, next) => {
+  const token = req.headers["authorization"];
+  if (!token) return res.status(401).json({ msg: "No token" });
+
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    req.user = decoded;
+    next();
+  } catch {
+    res.status(401).json({ msg: "Invalid token" });
   }
+};
 
-  db.users.push({ username, password, balance: 0 });
-  saveDB();
+/* =======================
+   REGISTER
+======================= */
+app.post("/register", async (req, res) => {
+  try {
+    const { username, email, password } = req.body;
 
-  res.json({ success: true });
-});
+    const hashedPassword = await bcrypt.hash(password, 10);
 
-app.post("/login", (req, res) => {
-  const user = db.users.find(
-    u => u.username === req.body.username &&
-         u.password === req.body.password
-  );
-
-  if (!user) return res.json({ success: false });
-
-  res.json({ success: true, user });
-});
-
-/* BALANCE */
-app.post("/balance", (req, res) => {
-  const user = db.users.find(u => u.username === req.body.username);
-  res.json({ balance: user.balance });
-});
-
-/* M-PESA SIMULATION (DEPOSIT) */
-app.post("/deposit", (req, res) => {
-  const { username, amount } = req.body;
-  const user = db.users.find(u => u.username === username);
-
-  setTimeout(() => {
-    user.balance += Number(amount);
-
-    db.transactions.push({
-      type: "mpesa deposit",
+    const user = new User({
       username,
-      amount,
-      date: new Date()
+      email,
+      password: hashedPassword
     });
 
-    saveDB();
-  }, 2000); // simulate delay
+    await user.save();
 
-  res.json({ success: true, message: "M-Pesa request sent..." });
+    res.json({ msg: "User registered" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
-/* WITHDRAW */
-app.post("/withdraw", (req, res) => {
-  const { username, amount } = req.body;
-  const user = db.users.find(u => u.username === username);
+/* =======================
+   LOGIN
+======================= */
+app.post("/login", async (req, res) => {
+  try {
+    const { username, password } = req.body;
+
+    const user = await User.findOne({ username });
+    if (!user) return res.status(400).json({ msg: "User not found" });
+
+    const match = await bcrypt.compare(password, user.password);
+    if (!match) return res.status(400).json({ msg: "Invalid password" });
+
+    const token = jwt.sign(
+      { id: user._id },
+      process.env.JWT_SECRET,
+      { expiresIn: "1d" }
+    );
+
+    res.json({ token });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/* =======================
+   PROFILE
+======================= */
+app.get("/profile", auth, async (req, res) => {
+  const user = await User.findById(req.user.id).select("-password");
+  res.json(user);
+});
+
+/* =======================
+   DEPOSIT
+======================= */
+app.post("/deposit", auth, async (req, res) => {
+  const { amount } = req.body;
+
+  const user = await User.findById(req.user.id);
+  user.balance += amount;
+
+  await user.save();
+
+  res.json({ msg: "Deposit successful", balance: user.balance });
+});
+
+/* =======================
+   WITHDRAW
+======================= */
+app.post("/withdraw", auth, async (req, res) => {
+  const { amount } = req.body;
+
+  const user = await User.findById(req.user.id);
 
   if (user.balance < amount) {
-    return res.json({ success: false });
+    return res.status(400).json({ msg: "Insufficient balance" });
   }
 
-  db.withdrawals.push({
-    id: Date.now(),
-    username,
-    amount,
-    status: "pending"
-  });
+  user.balance -= amount;
+  await user.save();
 
-  saveDB();
-  res.json({ success: true, message: "Withdraw request sent" });
+  res.json({ msg: "Withdrawal successful", balance: user.balance });
 });
 
-/* LIVE ODDS */
-app.get("/odds", (req, res) => {
-  const odds = (Math.random() * 3 + 1).toFixed(2);
-  res.json({ odds });
+/* =======================
+   BETTING
+======================= */
+app.post("/bet", auth, async (req, res) => {
+  const { amount } = req.body;
+
+  const user = await User.findById(req.user.id);
+
+  if (user.balance < amount) {
+    return res.status(400).json({ msg: "Not enough balance" });
+  }
+
+  user.balance -= amount;
+
+  const win = Math.random() > 0.5;
+
+  if (win) {
+    const winnings = amount * 2;
+    user.balance += winnings;
+
+    await user.save();
+
+    return res.json({
+      result: "win",
+      winnings,
+      balance: user.balance
+    });
+  } else {
+    await user.save();
+
+    return res.json({
+      result: "lose",
+      balance: user.balance
+    });
+  }
 });
 
-/* BET */
-app.post("/bet", (req, res) => {
-  const { username, amount, odds } = req.body;
-  const user = db.users.find(u => u.username === username);
+/* =======================
+   START SERVER
+======================= */
+const PORT = process.env.PORT || 5000;
 
-  if (user.balance < amount) return res.json({ success: false });
-
-  const win = Math.random() < 0.5;
-
-  if (win) user.balance += amount * odds;
-  else user.balance -= amount;
-
-  db.transactions.push({
-    type: "bet",
-    username,
-    amount,
-    result: win ? "win" : "lose"
-  });
-
-  saveDB();
-
-  res.json({ result: win ? "win" : "lose", balance: user.balance });
-});
-
-/* TRANSACTIONS */
-app.post("/transactions", (req, res) => {
-  const userTx = db.transactions.filter(
-    t => t.username === req.body.username
-  );
-  res.json(userTx);
-});
-
-/* ADMIN */
-app.get("/admin", (req, res) => {
-  res.send(`
-    <h1>Admin</h1>
-    ${db.withdrawals.map(w => `
-      <p>${w.username} - ${w.amount} - ${w.status}
-      <button onclick="approve(${w.id})">Approve</button></p>
-    `).join("")}
-    <script>
-    function approve(id){
-      fetch("/admin/approve", {
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({id})
-      }).then(()=>location.reload());
-    }
-    </script>
-  `);
-});
-
-app.post("/admin/approve", (req, res) => {
-  const reqW = db.withdrawals.find(w => w.id == req.body.id);
-  const user = db.users.find(u => u.username === reqW.username);
-
-  user.balance -= reqW.amount;
-  reqW.status = "approved";
-
-  saveDB();
-  res.json({ success: true });
-});
-
-app.listen(PORT, "0.0.0.0", () => {
-  console.log("Server running on port " + PORT);
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
 });
