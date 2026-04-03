@@ -1,177 +1,122 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
-const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
 require("dotenv").config();
 
 const app = express();
+
+// Middleware
 app.use(cors());
 app.use(express.json());
 
-/* =======================
-   DATABASE CONNECTION
-======================= */
+// =====================
+// MongoDB Connection
+// =====================
 mongoose.connect(process.env.MONGO_URI)
   .then(() => console.log("MongoDB connected"))
-  .catch(err => console.log("MongoDB error:", err));
+  .catch(err => console.log(err));
 
-/* =======================
-   USER MODEL
-======================= */
+// =====================
+// User Schema
+// =====================
 const userSchema = new mongoose.Schema({
-  username: { type: String, unique: true },
-  email: String,
+  username: String,
   password: String,
-  balance: { type: Number, default: 0 }
+  balance: { type: Number, default: 1000 }
 });
 
 const User = mongoose.model("User", userSchema);
 
-/* =======================
-   AUTH MIDDLEWARE
-======================= */
-const auth = (req, res, next) => {
-  const token = req.headers["authorization"];
-  if (!token) return res.status(401).json({ msg: "No token" });
+// =====================
+// Routes
+// =====================
 
-  try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded;
-    next();
-  } catch {
-    res.status(401).json({ msg: "Invalid token" });
-  }
-};
+// Test route
+app.get("/", (req, res) => {
+  res.send("Betting API is running...");
+});
 
-/* =======================
-   REGISTER
-======================= */
+// Register
 app.post("/register", async (req, res) => {
+  const { username, password } = req.body;
+
   try {
-    const { username, email, password } = req.body;
-
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    const user = new User({
-      username,
-      email,
-      password: hashedPassword
-    });
-
+    const user = new User({ username, password });
     await user.save();
 
-    res.json({ msg: "User registered" });
+    res.json({ message: "User registered", user });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-/* =======================
-   LOGIN
-======================= */
+// Login
 app.post("/login", async (req, res) => {
+  const { username, password } = req.body;
+
   try {
-    const { username, password } = req.body;
+    const user = await User.findOne({ username, password });
 
-    const user = await User.findOne({ username });
-    if (!user) return res.status(400).json({ msg: "User not found" });
+    if (!user) {
+      return res.status(400).json({ message: "Invalid credentials" });
+    }
 
-    const match = await bcrypt.compare(password, user.password);
-    if (!match) return res.status(400).json({ msg: "Invalid password" });
-
-    const token = jwt.sign(
-      { id: user._id },
-      process.env.JWT_SECRET,
-      { expiresIn: "1d" }
-    );
-
-    res.json({ token });
+    res.json({ message: "Login successful", user });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-/* =======================
-   PROFILE
-======================= */
-app.get("/profile", auth, async (req, res) => {
-  const user = await User.findById(req.user.id).select("-password");
-  res.json(user);
-});
+// Deposit
+app.post("/deposit", async (req, res) => {
+  const { username, amount } = req.body;
 
-/* =======================
-   DEPOSIT
-======================= */
-app.post("/deposit", auth, async (req, res) => {
-  const { amount } = req.body;
+  try {
+    const user = await User.findOne({ username });
+    user.balance += amount;
+    await user.save();
 
-  const user = await User.findById(req.user.id);
-  user.balance += amount;
-
-  await user.save();
-
-  res.json({ msg: "Deposit successful", balance: user.balance });
-});
-
-/* =======================
-   WITHDRAW
-======================= */
-app.post("/withdraw", auth, async (req, res) => {
-  const { amount } = req.body;
-
-  const user = await User.findById(req.user.id);
-
-  if (user.balance < amount) {
-    return res.status(400).json({ msg: "Insufficient balance" });
+    res.json({ message: "Deposit successful", balance: user.balance });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-
-  user.balance -= amount;
-  await user.save();
-
-  res.json({ msg: "Withdrawal successful", balance: user.balance });
 });
 
-/* =======================
-   BETTING
-======================= */
-app.post("/bet", auth, async (req, res) => {
-  const { amount } = req.body;
+// Place Bet
+app.post("/bet", async (req, res) => {
+  const { username, amount } = req.body;
 
-  const user = await User.findById(req.user.id);
+  try {
+    const user = await User.findOne({ username });
 
-  if (user.balance < amount) {
-    return res.status(400).json({ msg: "Not enough balance" });
-  }
+    if (user.balance < amount) {
+      return res.status(400).json({ message: "Insufficient balance" });
+    }
 
-  user.balance -= amount;
+    // Simple win/lose logic
+    const win = Math.random() > 0.5;
 
-  const win = Math.random() > 0.5;
-
-  if (win) {
-    const winnings = amount * 2;
-    user.balance += winnings;
+    if (win) {
+      user.balance += amount;
+    } else {
+      user.balance -= amount;
+    }
 
     await user.save();
 
-    return res.json({
-      result: "win",
-      winnings,
+    res.json({
+      result: win ? "You won!" : "You lost!",
       balance: user.balance
     });
-  } else {
-    await user.save();
 
-    return res.json({
-      result: "lose",
-      balance: user.balance
-    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
-/* =======================
-   START SERVER
-======================= */
+// =====================
+// Start Server (IMPORTANT FOR RENDER)
+// =====================
 const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, () => {
