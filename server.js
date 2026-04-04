@@ -17,7 +17,12 @@ const JWT_SECRET = "secretkey";
 // ================= DATABASE =================
 mongoose.connect(MONGO_URI)
   .then(() => console.log("MongoDB connected"))
-  .catch(err => console.log(err));
+  .catch(err => console.log("MongoDB error:", err));
+
+// ================= ROOT ROUTE =================
+app.get("/", (req, res) => {
+  res.send("Betting API is running...");
+});
 
 // ================= USER MODEL =================
 const userSchema = new mongoose.Schema({
@@ -67,7 +72,7 @@ app.post("/login", async (req, res) => {
   }
 });
 
-// ================= MIDDLEWARE =================
+// ================= AUTH MIDDLEWARE =================
 const auth = async (req, res, next) => {
   const token = req.header("Authorization");
 
@@ -106,7 +111,7 @@ app.post("/withdraw", auth, async (req, res) => {
   res.json({ balance: req.user.balance });
 });
 
-// ================= BETTING =================
+// ================= BET =================
 app.post("/bet", auth, async (req, res) => {
   const { amount } = req.body;
 
@@ -114,7 +119,6 @@ app.post("/bet", auth, async (req, res) => {
     return res.status(400).json({ message: "Not enough balance" });
   }
 
-  // Simple random win/lose
   const win = Math.random() > 0.5;
 
   if (win) {
